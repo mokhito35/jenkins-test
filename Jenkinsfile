@@ -374,12 +374,14 @@ stage('Reboot Tuta') {
     steps {
         script {
             echo "Sending reboot command to Tuta..."
+
             sh """
                 ssh -i /home/jenkins/.ssh/id_ed25519 \
                 -o BatchMode=yes \
                 -o StrictHostKeyChecking=yes \
+                -o ConnectTimeout=10 \
                 ${env.TUTA_USER}@${env.TUTA_HOST} \
-                'sudo -n systemctl reboot' || true
+                'sudo -n /usr/bin/systemctl reboot'
             """
         }
     }
@@ -388,16 +390,48 @@ stage('Reboot Tuta') {
 stage('Wait for Tuta Reconnection') {
     steps {
         script {
-            timeout(time: 5, unit: 'MINUTES') {
-                waitUntil {
-                    sleep(time: 5, unit: 'SECONDS')
-                    return sh(
-                        script: "ssh -i /home/jenkins/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 ${env.TUTA_USER}@${env.TUTA_HOST} 'hostname'",
-                        returnStatus: true
-                    ) == 0
-                }
-            }
-            echo "Tuta successfully reconnected!"
+            sh '''
+                echo "Waiting for Tuta shutdown..."
+
+                disconnected=0
+
+                for i in $(seq 1 60); do
+                    if ! ssh -i /home/jenkins/.ssh/id_ed25519 \
+                        -o BatchMode=yes \
+                        -o StrictHostKeyChecking=yes \
+                        -o ConnectTimeout=3 \
+                        "$TUTA_USER@$TUTA_HOST" "hostname" \
+                        >/dev/null 2>&1; then
+                        disconnected=1
+                        echo "SUCCESS: Tuta SSH disconnected."
+                        break
+                    fi
+                    sleep 2
+                done
+
+                if [ "$disconnected" -ne 1 ]; then
+                    echo "ERROR: Tuta did not disconnect."
+                    exit 1
+                fi
+
+                echo "Waiting for Tuta startup..."
+
+                for i in $(seq 1 60); do
+                    if ssh -i /home/jenkins/.ssh/id_ed25519 \
+                        -o BatchMode=yes \
+                        -o StrictHostKeyChecking=yes \
+                        -o ConnectTimeout=5 \
+                        "$TUTA_USER@$TUTA_HOST" "hostname" \
+                        >/dev/null 2>&1; then
+                        echo "SUCCESS: Tuta is online again."
+                        exit 0
+                    fi
+                    sleep 5
+                done
+
+                echo "ERROR: Tuta did not reconnect."
+                exit 1
+            '''
         }
     }
 }
