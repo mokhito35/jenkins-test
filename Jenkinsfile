@@ -435,19 +435,68 @@ stage('Wait for Tuta Reconnection') {
         }
     }
 }
+
+stage('Verify Tuta Reboot') {
+    steps {
+        script {
+            echo 'Verifying Tuta after reboot...'
+
+            def hostname = remoteLinux(
+                env.TUTA_HOST,
+                env.TUTA_USER,
+                'hostname'
+            )
+
+            def uptime = remoteLinux(
+                env.TUTA_HOST,
+                env.TUTA_USER,
+                'uptime'
+            )
+
+            def disk = remoteLinux(
+                env.TUTA_HOST,
+                env.TUTA_USER,
+                'df -h /'
+            )
+
+            def services = remoteLinux(
+                env.TUTA_HOST,
+                env.TUTA_USER,
+                'systemctl is-system-running'
+            )
+
+            echo "Hostname: ${hostname}"
+            echo "Uptime: ${uptime}"
+            echo "Disk status:\n${disk}"
+            echo "System status: ${services}"
+
+            if (hostname != 'Tuta') {
+                error('Unexpected hostname!')
+            }
+
+            if (!(services in ['running', 'degraded'])) {
+                error("Unexpected system state: ${services}")
+            }
+
+            echo 'SUCCESS: Tuta reboot verification completed.'
+        }
+    }
+}
+
     }
 
-    post {
-        success {
-            echo 'SUCCESS: All Kuka operations completed successfully!'
-        }
-
-        failure {
-            echo 'FAILED: One or more operations failed. Check Console Output.'
-        }
-
-        always {
-            echo 'Kuka maintenance pipeline finished.'
-        }
+   
+post {
+    success {
+        echo 'SUCCESS: Infrastructure maintenance completed!'
     }
+
+    failure {
+        echo 'FAILED: Infrastructure maintenance failed. Check Console Output.'
+    }
+
+    always {
+        echo 'Infrastructure maintenance pipeline finished.'
+    }
+}
 }
