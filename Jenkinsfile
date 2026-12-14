@@ -245,34 +245,62 @@ pipeline {
         }
 
         stage('Wait for Kuka Reconnection') {
-            options {
-                timeout(time: 12, unit: 'MINUTES')
-            }
-            steps {
-                echo 'Waiting for Kuka to restart and SSH to return...'
+    options {
+        timeout(time: 12, unit: 'MINUTES')
+    }
+    steps {
+        echo 'Waiting for Kuka SSH to disconnect...'
 
-                sh '''
-                    for i in $(seq 1 72); do
-                        if ssh -i /home/jenkins/.ssh/id_ed25519 \
-                            -o BatchMode=yes \
-                            -o StrictHostKeyChecking=yes \
-                            -o ConnectTimeout=5 \
-                            "$KUKA_USER@$KUKA_HOST" "echo SSH_READY" \
-                            >/dev/null 2>&1; then
+        sh '''
+            echo "Waiting for Windows shutdown..."
 
-                            echo "SUCCESS: Kuka SSH connection restored."
-                            exit 0
-                        fi
+            disconnected=0
 
-                        echo "Kuka is not ready yet. Attempt $i/72"
-                        sleep 10
-                    done
+            for i in $(seq 1 60); do
+                if ! ssh -i /home/jenkins/.ssh/id_ed25519 \
+                    -o BatchMode=yes \
+                    -o StrictHostKeyChecking=yes \
+                    -o ConnectTimeout=3 \
+                    "$KUKA_USER@$KUKA_HOST" "echo SSH_READY" \
+                    >/dev/null 2>&1; then
 
-                    echo "ERROR: Kuka did not reconnect within 12 minutes."
-                    exit 1
-                '''
-            }
-        }
+                    disconnected=1
+                    echo "SUCCESS: Kuka SSH disconnected. Reboot started."
+                    break
+                fi
+
+                echo "Waiting for shutdown... $i/60"
+                sleep 2
+            done
+
+            if [ "$disconnected" -ne 1 ]; then
+                echo "ERROR: Kuka did not disconnect. Reboot not detected."
+                exit 1
+            fi
+
+            echo "Waiting for Kuka to boot..."
+
+            for i in $(seq 1 72); do
+                if ssh -i /home/jenkins/.ssh/id_ed25519 \
+                    -o BatchMode=yes \
+                    -o StrictHostKeyChecking=yes \
+                    -o ConnectTimeout=5 \
+                    "$KUKA_USER@$KUKA_HOST" "echo SSH_READY" \
+                    >/dev/null 2>&1; then
+
+                    echo "SUCCESS: Kuka SSH connection restored."
+                    exit 0
+                fi
+
+                echo "Kuka is booting... $i/72"
+                sleep 10
+            done
+
+            echo "ERROR: Kuka did not reconnect within 12 minutes."
+            exit 1
+        '''
+    }
+}
 
         stage('Verify Kuka Reboot and Spooler') {
             steps {
