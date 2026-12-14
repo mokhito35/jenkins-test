@@ -436,6 +436,7 @@ stage('Wait for Tuta Reconnection') {
     }
 }
 
+
 stage('Verify Tuta Reboot') {
     steps {
         script {
@@ -459,29 +460,42 @@ stage('Verify Tuta Reboot') {
                 'df -h /'
             )
 
-            def services = remoteLinux(
-                env.TUTA_HOST,
-                env.TUTA_USER,
-                'systemctl is-system-running'
-            )
+            if (hostname != 'Tuta') {
+                error("Unexpected hostname: ${hostname}")
+            }
+
+            def systemStatus = 'starting'
+
+            for (int i = 1; i <= 12; i++) {
+                systemStatus = remoteLinux(
+                    env.TUTA_HOST,
+                    env.TUTA_USER,
+                    'systemctl is-system-running || true'
+                )
+
+                echo "System status check ${i}/12: ${systemStatus}"
+
+                if (systemStatus == 'running' ||
+                    systemStatus == 'degraded') {
+                    break
+                }
+
+                sleep(time: 10, unit: 'SECONDS')
+            }
+
+            if (!(systemStatus in ['running', 'degraded'])) {
+                error("Tuta did not reach a stable state: ${systemStatus}")
+            }
 
             echo "Hostname: ${hostname}"
             echo "Uptime: ${uptime}"
             echo "Disk status:\n${disk}"
-            echo "System status: ${services}"
-
-            if (hostname != 'Tuta') {
-                error('Unexpected hostname!')
-            }
-
-            if (!(services in ['running', 'degraded'])) {
-                error("Unexpected system state: ${services}")
-            }
-
+            echo "System status: ${systemStatus}"
             echo 'SUCCESS: Tuta reboot verification completed.'
         }
     }
 }
+
 
     }
 
