@@ -202,21 +202,17 @@ pipeline {
             }
         }
 
-        stage('Save Previous Boot Time') {
-            steps {
-                script {
-                    env.KUKA_BOOT_BEFORE = remotePs(
-                        env.KUKA_HOST,
-                        env.KUKA_USER,
-                        '''
-                        $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
-                        Write-Output $boot.ToUniversalTime().ToString("o")
-                        '''
-                    )
-
-                    echo "Previous Kuka boot time: ${env.KUKA_BOOT_BEFORE}"
-                }
-            }
+        stage('Save Pre-Reboot Event Record ID') {
+    steps {
+        script {
+            env.KUKA_EVENT_RECORD_BEFORE = remotePs(
+                env.KUKA_HOST,
+                env.KUKA_USER,
+                '$event = Get-WinEvent -LogName System -MaxEvents 1; Write-Output $event.RecordId'
+            )
+            echo "Previous System event RecordId: ${env.KUKA_EVENT_RECORD_BEFORE}"
+        }
+    }
         }
 
         stage('Restart Kuka') {
@@ -303,39 +299,51 @@ pipeline {
 }
 
         stage('Verify Kuka Reboot and Spooler') {
-            steps {
-                script {
-                    def before = env.KUKA_BOOT_BEFORE
+    steps {
+        script {
+            def beforeId = env.KUKA_EVENT_RECORD_BEFORE
 
-                    def verifyScript =
-                        '$ErrorActionPreference = "Stop"\n' +
-                        '$before = [DateTime]::Parse("' + before + '").ToUniversalTime()\n' +
-                        '$current = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()\n' +
-                        'Write-Output "Previous boot: $before"\n' +
-                        'Write-Output "Current boot: $current"\n' +
-                        'if ($current -le $before.AddSeconds(30)) { throw "Kuka reboot was not detected!" }\n' +
-                        'Write-Output "SUCCESS: Kuka reboot confirmed."\n' +
-                        '$deadline = (Get-Date).AddMinutes(3)\n' +
-                        '$running = $false\n' +
-                        'while ((Get-Date) -lt $deadline) {\n' +
-                        '  $service = Get-Service Spooler\n' +
-                        '  Write-Output "Spooler status: $($service.Status)"\n' +
-                        '  if ($service.Status -eq "Running") { $running = $true; break }\n' +
-                        '  Start-Sleep -Seconds 5\n' +
-                        '}\n' +
-                        'if (-not $running) { throw "Spooler did not start after reboot!" }\n' +
-                        'Write-Output "SUCCESS: Spooler is running after reboot."\n'
+            def verifyScript = '''
+$ErrorActionPreference = "Stop"
+$beforeId = [long]__BEFORE_ID__
 
-                    def result = remotePs(
-                        env.KUKA_HOST,
-                        env.KUKA_USER,
-                        verifyScript
-                    )
+$events = Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1074,6006,6005 } -MaxEvents 100 |
+    Where-Object { $_.RecordId -gt $beforeId } |
+    Sort-Object RecordId
 
-                    echo result
-                }
-            }
+$restart = $events | Where-Object { $_.Id -eq 1074 } | Select-Object -First 1
+if (-not $restart) { throw "No new reboot request event 1074 found!" }
+
+$shutdown = $events | Where-Object { $_.Id -eq 6006 -and $_.RecordId -gt $restart.RecordId } | Select-Object -First 1
+if (-not $shutdown) { throw "No clean shutdown event 6006 found!" }
+
+$startup = $events | Where-Object { $_.Id -eq 6005 -and $_.RecordId -gt $shutdown.RecordId } | Select-Object -First 1
+if (-not $startup) { throw "No startup event 6005 found after shutdown!" }
+
+Write-Output "SUCCESS: Kuka reboot confirmed by Windows events."
+Write-Output "Reboot requested: $($restart.TimeCreated)"
+Write-Output "Shutdown recorded: $($shutdown.TimeCreated)"
+Write-Output "Startup recorded: $($startup.TimeCreated)"
+
+$deadline = (Get-Date).AddMinutes(3)
+$running = $false
+while ((Get-Date) -lt $deadline) {
+    $service = Get-Service Spooler
+    Write-Output "Spooler status: $($service.Status)"
+    if ($service.Status -eq "Running") {
+        $running = $true
+        break
+    }
+    Start-Sleep -Seconds 5
+}
+if (-not $running) { throw "Spooler did not start after reboot!" }
+Write-Output "SUCCESS: Spooler is running after reboot."
+'''.replace('__BEFORE_ID__', beforeId)
+
+            echo remotePs(env.KUKA_HOST, env.KUKA_USER, verifyScript)
         }
+    }
+}
     }
 
     post {
