@@ -1,4 +1,9 @@
-
+def remoteLinux(String host, String user, String command) {
+    return sh(
+        script: "ssh -i /home/jenkins/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 ${user}@${host} '${command}'",
+        returnStdout: true
+    ).trim()
+}
 def remotePs(String host, String user, String psScript) {
     def encoded = java.util.Base64.getEncoder()
         .encodeToString(psScript.getBytes("UTF-16LE"))
@@ -27,6 +32,8 @@ pipeline {
     environment {
         KUKA_HOST = '192.168.1.116'
         KUKA_USER = 'vboxuser'
+        TUTA_HOST = '192.168.1.114'
+        TUTA_USER = 'vboxuser'
     }
 
     stages {
@@ -341,6 +348,56 @@ Write-Output "SUCCESS: Spooler is running after reboot."
 '''.replace('__BEFORE_ID__', beforeId)
 
             echo remotePs(env.KUKA_HOST, env.KUKA_USER, verifyScript)
+        }
+    }
+}
+stage('Check Tuta SSH') {
+    steps {
+        script {
+            echo "Checking Tuta connection..."
+            echo remoteLinux(env.TUTA_HOST, env.TUTA_USER, 'hostname')
+        }
+    }
+}
+
+stage('Check Tuta System') {
+    steps {
+        script {
+            echo remoteLinux(env.TUTA_HOST, env.TUTA_USER, 'uptime')
+            echo remoteLinux(env.TUTA_HOST, env.TUTA_USER, 'df -h /')
+            echo remoteLinux(env.TUTA_HOST, env.TUTA_USER, 'systemctl is-system-running || true')
+        }
+    }
+}
+
+stage('Reboot Tuta') {
+    steps {
+        script {
+            echo "Sending reboot command to Tuta..."
+            sh """
+                ssh -i /home/jenkins/.ssh/id_ed25519 \
+                -o BatchMode=yes \
+                -o StrictHostKeyChecking=yes \
+                ${env.TUTA_USER}@${env.TUTA_HOST} \
+                'sudo -n systemctl reboot' || true
+            """
+        }
+    }
+}
+
+stage('Wait for Tuta Reconnection') {
+    steps {
+        script {
+            timeout(time: 5, unit: 'MINUTES') {
+                waitUntil {
+                    sleep(time: 5, unit: 'SECONDS')
+                    return sh(
+                        script: "ssh -i /home/jenkins/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 ${env.TUTA_USER}@${env.TUTA_HOST} 'hostname'",
+                        returnStatus: true
+                    ) == 0
+                }
+            }
+            echo "Tuta successfully reconnected!"
         }
     }
 }
