@@ -4,8 +4,7 @@ def remoteLinux(String host, String user, String command) {
         returnStdout: true
     ).trim()
 }
-def remotePs(String host, String user, String psScript) {
-    writeFile file: 'kuka-maintenance.ps1', text: psScript
+writeFile file: 'kuka-maintenance.ps1', text: psScript
 
 sh '''
     ssh -i /home/jenkins/.ssh/id_ed25519 \
@@ -15,7 +14,6 @@ sh '''
     vboxuser@192.168.1.116 \
     powershell.exe -NoProfile -NonInteractive -Command - < kuka-maintenance.ps1
 '''
-}
 
 pipeline {
     agent {
