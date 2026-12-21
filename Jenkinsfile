@@ -5,13 +5,16 @@ def remoteLinux(String host, String user, String command) {
     ).trim()
 }
 def remotePs(String host, String user, String psScript) {
-    def encoded = java.util.Base64.getEncoder()
-        .encodeToString(psScript.getBytes("UTF-16LE"))
+    writeFile file: 'kuka-maintenance.ps1', text: psScript
 
-    return sh(
-        script: "ssh -i /home/jenkins/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 ${user}@${host} powershell.exe -NoProfile -NonInteractive -EncodedCommand ${encoded}",
-        returnStdout: true
-    ).trim()
+sh '''
+    ssh -i /home/jenkins/.ssh/id_ed25519 \
+    -o BatchMode=yes \
+    -o StrictHostKeyChecking=yes \
+    -o ConnectTimeout=10 \
+    vboxuser@192.168.1.116 \
+    powershell.exe -NoProfile -NonInteractive -Command - < kuka-maintenance.ps1
+'''
 }
 
 pipeline {
